@@ -6,6 +6,23 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- While the dish has no GNSS of its own (jammed, "Use Starlink positioning exclusively" switched on, or a dish fitted
+  with a GPS emulator), Auto follows the dish's position and starts no sideways hold. That position is ±85 m and
+  wanders along the road; the app has nothing more exact to hold against, so a hold there only led away from the
+  dish.
+
+### Fixed
+- Auto with the inertial correction no longer slides away from the dish's position when the stored mount offset is a
+  few degrees wrong, for example after the dish was put back on the car differently. An offset 6° or more off is now
+  corrected after about 90 s of driving at 8 m/s or more. Until now only 30° or more was, and a smaller error kept the
+  position moving sideways: 630-800 m within four minutes on recorded drives with an offset 12° off.
+- A sideways hold ends 90 s after it opened at the latest, the position returns to the dish's at once, and no hold
+  opens for the next two minutes. Before, a sideways speed that did not stop kept the hold open for the rest of the
+  drive.
+- Switching the mock GPS off and on again starts the position afresh from the dish. Before, the filter could carry an
+  old hold through the restart.
+
 ## [0.6.1] - 2026-11-19
 
 ### Fixed

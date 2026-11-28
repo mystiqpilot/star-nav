@@ -28,6 +28,9 @@ import kotlin.test.assertTrue
  * diagnostics at `tDiag` say `gpsTimeS = 1000 + (tDiag − age)` and `wallGpsS = 1000 + tDiag`, so the slot reference is
  * exactly `1000 + t`, the 15 s boundaries sit at t = 5, 20, 35, … and a fix at `tf` has phase `(1000 + tf) mod 15`.
  */
+/** SHIPPED with sideways holds while Starlink-only (the default until 2026-11-28): what the hold logic of that regime is pinned with. */
+private val SO_HOLDS = InertialConfig.SHIPPED.copy(so = InertialConfig.SHIPPED.so.copy(soHolds = true))
+
 private class SoSynth(
     val tEnd: Double,
     val head: (Double) -> Double = { 30.0 },
@@ -268,12 +271,12 @@ class StarlinkOnlyTest {
         // a 12 m cross wander: without holds the same, with holds the coverage and every hold closes
         val wide = SoSynth(240.0, gpsValid = { false }, dishErr = wander(12.0))
         val evN = ArrayList<Triple<Double, String, String>>()
-        val noHolds = wide.run(InertialConfig.SHIPPED.copy(so = InertialConfig.SHIPPED.so.copy(soHolds = false)), events = evN).filter { it.t > 10.0 }
+        val noHolds = wide.run(InertialConfig.SHIPPED, events = evN).filter { it.t > 10.0 }
         assertTrue(coverage(noHolds) >= 0.95, "coverage without holds ${coverage(noHolds)}: ${show(evN)}")
         assertTrue(pct(noHolds.map { it.fromAuto }, 95.0) < 5.0, "follows AUTO without holds: ${show(evN)}")
         assertTrue(evN.named("dish_degraded").isEmpty(), show(evN))
         val evH = ArrayList<Triple<Double, String, String>>()
-        val holds = wide.run(InertialConfig.SHIPPED, events = evH).filter { it.t > 10.0 }
+        val holds = wide.run(SO_HOLDS, events = evH).filter { it.t > 10.0 }
         assertTrue(coverage(holds) >= 0.95, "coverage with holds ${coverage(holds)}: ${show(evH)}")
         for (open in evH.named("dish_degraded")) {
             assertTrue(evH.named("dish_ok", "dish_recovering", "dish_returning").any { it.first > open.first }, "the hold at ${open.first} closes: ${show(evH)}")
@@ -324,13 +327,14 @@ class StarlinkOnlyTest {
         assertTrue(outC.filter { it.t in 61.0..70.0 }.all { it.out != null && it.fromAuto < 3.0 }, "c: on AUTO after the gap: ${outC.filter { it.t in 61.0..70.0 }.map { it.fromAuto }}")
         // (d) the status flips one second AFTER the flip chord, and the chord sits outside every slot window: the step
         // chord is the fix at tf 57 (phase 7), the status at 57.2 still says invalid, 58.2 says valid (spec §3, the one fix
-        // of lag). With a cross-dominant excess (+30 m cross, +20 m along; the stored mount is known) the gate reject at
-        // 57.45 opens a sideways hold (cause=gate); the switch back at the next fix (58.45) drops it (hold_dropped=1).
+        // of lag). With sideways holds on in the regime (`soHolds`) and a cross-dominant excess (+30 m cross, +20 m along;
+        // the stored mount is known) the gate reject at 57.45 opens a sideways hold (cause=gate); the switch back at the
+        // next fix (58.45) drops it (hold_dropped=1). By default no hold opens there (checked after this case).
         // (+22 m cross, +8 m along opens no hold: the chord's 22 m sideways makes the acting detector SUSPECT, which widens
         // the gate's cross sigma to the innovation itself, so only the along part can push the NIS over the gate, and
         // 8 m along does not: nis 5; it takes about +16 m along. Raising the cross excess alone changes nothing.)
         val evD = ArrayList<Triple<Double, String, String>>()
-        val outD = SoSynth(120.0, gpsValid = { it >= 58.0 }, dishErr = slide(20.0, 30.0, flip = 57.0)).run(InertialConfig.SHIPPED, events = evD)
+        val outD = SoSynth(120.0, gpsValid = { it >= 58.0 }, dishErr = slide(20.0, 30.0, flip = 57.0)).run(SO_HOLDS, events = evD)
         val whatD = "d: ${show(evD)}"
         val degraded = evD.named("dish_degraded")
         assertEquals(1, degraded.size, whatD)
@@ -343,6 +347,17 @@ class StarlinkOnlyTest {
         for (s in outD.filter { it.t in 57.0..80.0 }) {
             val o = assertNotNull(s.out, "served at ${s.t}")
             assertTrue(s.err <= o.accuracyM, "d honest at ${s.t}: ${s.err} vs ${o.accuracyM}; $whatD")
+        }
+        // the default (no sideways holds while Starlink-only): the same flip opens no hold, so nothing is dropped
+        val evD0 = ArrayList<Triple<Double, String, String>>()
+        val outD0 = SoSynth(120.0, gpsValid = { it >= 58.0 }, dishErr = slide(20.0, 30.0, flip = 57.0)).run(InertialConfig.SHIPPED, events = evD0)
+        val whatD0 = "d/default: ${show(evD0)}"
+        assertTrue(evD0.named("dish_degraded").isEmpty(), whatD0)
+        assertTrue(evD0.named("dish_switch").single().third.endsWith("hold_dropped=0"), whatD0)
+        assertTrue(outD0.filter { it.t >= 61.0 }.all { it.state == InertialState.TRACKING }, whatD0)
+        for (s in outD0.filter { it.t in 57.0..80.0 }) {
+            val o = assertNotNull(s.out, "served at ${s.t}")
+            assertTrue(s.err <= o.accuracyM, "d/default honest at ${s.t}: ${s.err} vs ${o.accuracyM}; $whatD0")
         }
         // the same flip with an along-dominant excess (+20 m along): the gate rejects without a hold, nothing to drop
         val evA = ArrayList<Triple<Double, String, String>>()
@@ -392,10 +407,11 @@ class StarlinkOnlyTest {
         // Starlink-only: a +30 m cross step at tf 20 (phase 0) is a slot step, so the track re-anchors 30 m off the
         // truth; the step back at tf 42 (phase 7) opens a hold whose fault-free reference is measured against that wrong
         // track, while the dish is right from then on. The switch back at 110 s: the reference must not survive it (once
-        // the hold has walked back and closed, its offset would be told as the accuracy for minutes)
+        // the hold has walked back and closed, its offset would be told as the accuracy for minutes). With sideways holds
+        // on in the regime: by default no hold opens while Starlink-only, so there is no such reference.
         val err = { tf: Double -> if (tf >= 20.0 && tf < 42.0) 0.0 to 30.0 else 0.0 to 0.0 }
         val ev = ArrayList<Triple<Double, String, String>>()
-        val out = SoSynth(200.0, gpsValid = { it >= 110.0 }, dishErr = err).run(InertialConfig.SHIPPED, events = ev)
+        val out = SoSynth(200.0, gpsValid = { it >= 110.0 }, dishErr = err).run(SO_HOLDS, events = ev)
         val what = show(ev)
         assertEquals(1, ev.named("slot_step").size, what)
         val hold = ev.named("dish_degraded").firstOrNull() ?: error(what)

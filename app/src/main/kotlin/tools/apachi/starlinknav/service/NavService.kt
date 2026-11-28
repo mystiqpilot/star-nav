@@ -344,6 +344,9 @@ class NavService : Service() {
             val s = settings()
             val error = mock.enable()
             mockEnabled = error == null
+            // The filter starts afresh from the dish's position: what it held while the mock was off (an open sideways
+            // hold, dead reckoning from an old fix) is not what apps should get first, and off-and-on is what a user tries.
+            if (mockEnabled) inertial?.reset()
             delivery.clear()
             synchronized(fallbackLock) {
                 mockOnNs = SystemClock.elapsedRealtimeNanos()

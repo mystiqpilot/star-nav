@@ -282,6 +282,11 @@ data class InertialConfig(
     val turnMinDeg: Double get() = turn.turnMinDeg
     val turnSpreadDeg: Double get() = turn.turnSpreadDeg
     val turnShare: Double get() = turn.turnShare
+    val turnSlowS: Double get() = turn.turnSlowS
+    val turnSlowMinDeg: Double get() = turn.turnSlowMinDeg
+    val turnSlowSpreadDeg: Double get() = turn.turnSlowSpreadDeg
+    val holdHardCeilS: Double get() = turn.holdHardCeilS
+    val holdQuietS: Double get() = turn.holdQuietS
 
     // [so], read as if its parameters were this class's own (what the filter's code and the KDoc of [StarlinkOnlyConfig] use)
     val soEnabled: Boolean get() = so.soEnabled
@@ -328,7 +333,7 @@ data class InertialConfig(
             holdSig = false, returnRule = false, leakGuard = false,
             mntLongChordS = 6.0, mntSeDeg = null, mntSkipReversing = false, gateHoldNeedsMount = false, mountFlip = false,
             so = StarlinkOnlyConfig(soEnabled = false, slotAware = false, stallDetector = false, diagFallback = false),
-            turn = MountTurnConfig(mountTurn = false),
+            turn = MountTurnConfig(mountTurn = false, holdHardCeilS = 0.0),
         )
 
         /** CFG2 with the shipped detector (h = 9 m, hold 25 s): what `nav2.py` runs for the port comparison. */
@@ -351,6 +356,29 @@ data class MountTurnConfig(
     val turnMinDeg: Double = 30.0,
     val turnSpreadDeg: Double = 20.0,
     val turnShare: Double = 0.8,
+    /**
+     * The same test over a longer window for a smaller error (0 = off): over the last [turnSlowS] s of counted chords
+     * the median angle is [turnSlowMinDeg] or more with [turnShare] of the chords within [turnSlowSpreadDeg] of it.
+     * Drives 2026-11-27 (a dish re-placed on the car, the stored offset 12° off): at 80 km/h the chords ran 4 m/s
+     * sideways, the hold that opened kept the calibrator from learning, the 30° test never fired, and Auto served
+     * 630-800 m off within 4 minutes. A dish fault slides AUTO sideways for seconds, not at a steady angle for a minute
+     * and a half; with the right offset the steady median stayed under 2.2° on eight recorded drives and reached 5.1°
+     * on one (a dish without GNSS whose heading wanders), so 6° with the 8° spread never fired there, and offsets set
+     * 6-12° wrong were turned back to within 2° at the first 90 s of fast driving.
+     */
+    val turnSlowS: Double = 90.0,
+    val turnSlowMinDeg: Double = 6.0,
+    val turnSlowSpreadDeg: Double = 8.0,
+    /**
+     * No sideways hold lasts longer than this after its opening, s (0 = no limit, as before): AUTO is taken back at
+     * the next fix and for [holdQuietS] no new hold opens. Every confirm of the acting detector restarts the count to
+     * [InertialConfig.holdMax], so a sideways speed that never stops (a mount offset a few degrees off, a dish heading
+     * that wanders) held the dead reckoning for whole drives (2026-11-27: 156-262 s, to the end of each recording). A
+     * fault of the dish ends or steadies within [InertialConfig.holdCeilS]; one that still "grows" after 90 s is the
+     * filter's own heading.
+     */
+    val holdHardCeilS: Double = 90.0,
+    val holdQuietS: Double = 120.0,
 )
 
 /**
@@ -437,11 +465,14 @@ data class StarlinkOnlyConfig(
      */
     val soRSpeed: Double = 3.5,
     /**
-     * Sideways holds while Starlink-only (the user asked for the sideways correction in the jammed case). False: the
-     * acting detector's confirm is downgraded to none and a gate reject never opens a hold while Starlink-only (only
-     * the [nReanchor]-reject re-anchor); the evaluation reports both.
+     * Sideways holds while Starlink-only. False (since 2026-11-28, the user's choice after the drives of a dish with a
+     * GPS emulator, Starlink-only for good): the acting detector's confirm is downgraded to none and a gate reject
+     * never opens a hold while Starlink-only (only the [nReanchor]-reject re-anchor). That solution is ±85 m and wanders
+     * along the track; nothing the filter has is better, so a hold there only leaves the dish: on six such recordings
+     * 18-95 % of the serves were > 100 m from AUTO with holds and none without. It was true from 2026-10-27 (the user
+     * had asked for the sideways correction in the jammed case).
      */
-    val soHolds: Boolean = true,
+    val soHolds: Boolean = false,
     /**
      * Learn the phone's forward axis from the dish speed while Starlink-only. False: that speed is a lagging filter
      * state (gain 0.3 over 3-8 s) and the fit would learn garbage. The ZUPT stays (it also needs the IMU still).

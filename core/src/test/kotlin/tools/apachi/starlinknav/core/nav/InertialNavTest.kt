@@ -251,7 +251,8 @@ class InertialNavTest {
             assertTrue(s.err < 20.0, "driven on at ${s.t}: ${s.err} m")
             assertTrue(s.err <= o.accuracyM, "honest at ${s.t}: error ${s.err} vs ${o.accuracyM}")
         }
-        // a right offset never turns, on a straight road or a winding one, nor does one 15° off (the calibrator's job)
+        // a right offset never turns, on a straight road or a winding one, nor within these 100 s one 15° off (that is
+        // the slow test's, after 90 s of chords: aMountOffsetStoredTwelveDegreesOffIsTurnedBack)
         for (head in listOf({ _: Double -> 30.0 }, { t: Double -> 30.0 + 60.0 * sin(t / 8.0) })) {
             val ok = Synth(100.0, head = head, autoOk = { it < 70.0 || it >= 85.0 })
             for (stored in listOf(-177.0, -162.0)) {
@@ -260,6 +261,66 @@ class InertialNavTest {
                 assertTrue(ev2.none { it.second == "mount_turned" || it.second == "mount_flipped" }, "stored $stored: $ev2")
             }
         }
+    }
+
+    @Test
+    fun aMountOffsetStoredTwelveDegreesOffIsTurnedBack() {
+        // The stored −165° is 12° from the real −177° (drives 2026-11-27: a dish re-placed on the car, stored +177.2°
+        // against about −171°). At 22 m/s the dish reads as driving 4.6 m/s sideways: the hold opens within seconds, the
+        // calibrator learns nothing during it, and the 30° test never fires. The slow test turns the offset after 90 s
+        // of chords; AUTO is taken back at once.
+        val synth = Synth(240.0, speed = { 22.0 })
+        val ev = ArrayList<Triple<Double, String, String>>()
+        val all = synth.run(InertialConfig.SHIPPED, events = ev, storedMount = -165.0)
+        val what = ev.filter { it.second != "watch_suspect" }.joinToString("; ") { "%.1f %s %s".format(java.util.Locale.ROOT, it.first, it.second, it.third) }
+        val turn = ev.first { it.second == "mount_turned" }
+        assertTrue(turn.first in 85.0..125.0, "turned after the slow window: $what")
+        val to = turn.third.substringAfter("to=").substringBefore(' ').toDouble()
+        assertTrue(abs(wrapDeg(to + 177.0)) < 3.0, what)
+        assertTrue(ev.none { it.second == "mount_flipped" }, what)
+        val after = all.filter { it.t >= turn.first + 5.0 }
+        assertTrue(after.isNotEmpty() && after.all { it.out != null && it.err < 6.0 }, "after the turn: max ${after.maxOf { it.err }}; $what")
+        assertTrue(ev.none { it.first > turn.first + 5.0 && it.second == "dish_degraded" }, "no hold after the turn: $what")
+        // without the slow test the offset stays and the filter is still off the road at the end
+        val off = InertialConfig.SHIPPED.copy(turn = InertialConfig.SHIPPED.turn.copy(turnSlowS = 0.0, holdHardCeilS = 0.0))
+        val ev0 = ArrayList<Triple<Double, String, String>>()
+        val all0 = synth.run(off, events = ev0, storedMount = -165.0)
+        assertTrue(ev0.none { it.second == "mount_turned" }, "$ev0")
+        assertTrue(all0.last().err > 200.0, "the failure this fixes: ${all0.last().err} m at the end")
+        // a right offset, and one 4° off, never turn in four minutes, straight or winding
+        for (head in listOf({ _: Double -> 30.0 }, { t: Double -> 30.0 + 60.0 * sin(t / 8.0) })) {
+            for (stored in listOf(-177.0, -173.0)) {
+                val ev2 = ArrayList<Triple<Double, String, String>>()
+                Synth(240.0, head = head, speed = { 22.0 }).run(InertialConfig.SHIPPED, events = ev2, storedMount = stored)
+                assertTrue(ev2.none { it.second == "mount_turned" || it.second == "mount_flipped" }, "stored $stored: ${ev2.filter { it.second.startsWith("mount") }}")
+            }
+        }
+    }
+
+    @Test
+    fun aSidewaysHoldEndsAtItsCeiling() {
+        // A stored offset 4° off (below the slow test's 6° and the calibrator's 5°) at 25 m/s: 1.7 m/s sideways that
+        // never stops. Every confirm of the detector restarted the hold's 25 s, so it lasted for the whole drive
+        // (2026-11-27: 156-262 s, to the end of each recording) and the dead reckoning left the dish at that speed.
+        // Now it ends 90 s after its opening, the dish is followed again and no hold opens for the next 120 s.
+        val c = InertialConfig.SHIPPED
+        val synth = Synth(330.0, speed = { 25.0 })
+        val ev = ArrayList<Triple<Double, String, String>>()
+        val all = synth.run(c, events = ev, storedMount = -173.0)
+        val what = ev.filter { it.second != "watch_suspect" }.joinToString("; ") { "%.1f %s %s".format(java.util.Locale.ROOT, it.first, it.second, it.third) }
+        val open = ev.first { it.second == "dish_degraded" }
+        val ceil = ev.first { it.second == "dish_returning" && it.third.startsWith("cause=ceiling") }
+        assertTrue(ceil.first - open.first in c.holdHardCeilS..(c.holdHardCeilS + 3.0), "ended at the ceiling: $what")
+        assertTrue(ev.none { it.second == "dish_degraded" && it.first > ceil.first && it.first < ceil.first + c.holdQuietS - 1.0 }, "quiet after it: $what")
+        val back = all.filter { it.t in (ceil.first + 5.0)..(ceil.first + c.holdQuietS - 1.0) }
+        // (the 4° still in the heading leaves gate rejects and re-anchors of 10-30 m now and then: bounded, on the dish)
+        assertTrue(back.isNotEmpty() && back.all { it.out != null && it.state == InertialState.TRACKING && it.err < 40.0 }, "on the dish again: max ${back.maxOf { it.err }}; $what")
+        val worst = all.maxOf { it.err }
+        assertTrue(worst < 2.0 * c.holdHardCeilS, "bounded by the ceiling: $worst m; $what")
+        // without the ceiling the same drive never comes back
+        val ev0 = ArrayList<Triple<Double, String, String>>()
+        val all0 = synth.run(c.copy(turn = c.turn.copy(holdHardCeilS = 0.0)), events = ev0, storedMount = -173.0)
+        assertTrue(all0.last().err > 2.0 * worst, "the failure this fixes: ${all0.last().err} m at the end against $worst")
     }
 
     @Test

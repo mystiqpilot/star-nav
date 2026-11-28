@@ -120,7 +120,11 @@ internal class InertialCore(
     private var reverseFastS = 0.0
     /** The mount-turn test's last [InertialConfig.flipS] s of fast AUTO chords: (signed angle off the car heading °, s). */
     private val turnVotes = ArrayDeque<Pair<Double, Double>>()
+    /** The same chords over the last [InertialConfig.turnSlowS] s, for an offset only a few degrees wrong. */
+    private val turnSlowVotes = ArrayDeque<Pair<Double, Double>>()
     private var turnLastT = -1e9
+    /** No sideways holds before this time: a hold reached [InertialConfig.holdHardCeilS] and AUTO was taken back. */
+    private var holdQuietUntil = -1e9
     private var reverseVotes = 0
     private var holdActive = false
     /** The held position is the position at this time (the last fix's receipt, or its fix time while reversing). */
@@ -480,7 +484,7 @@ internal class InertialCore(
         // no sideways holds while Starlink-only without holds, nor in the quiet window after the switch back (the dish
         // converges onto its GNSS fix: its sideways motion then is the correction, not a fault; the window is as long
         // as the Starlink-only dwell could have built an error to converge from, see [setSource])
-        val noHolds = (so && !c.soHolds) || (c.soEnabled && source == DishSource.GNSS && t < quietUntil)
+        val noHolds = (so && !c.soHolds) || (c.soEnabled && source == DishSource.GNSS && t < quietUntil) || t < holdQuietUntil
         // nothing differentiates the lagging Starlink-only dish speed; the IMU (fHist) still gives the decel
         var ddec = 0.0
         if (!so && fixes.size >= 3) {
@@ -642,6 +646,25 @@ internal class InertialCore(
                 nReject = 0
                 lastHoldEnd = t
             }
+            // ---- a hold still open [InertialConfig.holdHardCeilS] after its opening (port-side): every confirm restarts
+            // the count to holdMax, so a sideways speed that never stops kept the dead reckoning going for whole drives.
+            // That is not a fault of the dish but the filter's own heading (a mount offset a few degrees off, a dish
+            // heading that wanders): AUTO is taken back with this fix (RETURN_REF, as after a mount turn; a walk back
+            // fought the gate for half a minute), the reference of that "fault" goes without a mirror, and no hold opens
+            // for holdQuietS, so the calibrator and the mount-turn test get their chords.
+            if (c.holdHardCeilS > 0.0 && bMode == B_OPEN && ekf.ok && t - tOpen > c.holdHardCeilS && verdict != Verdict.RETURN_REF) {
+                log(t, "dish_returning", "cause=ceiling held_s=%.0f".format(Locale.ROOT, t - tOpen))
+                verdict = Verdict.RETURN_REF
+                det.reset()
+                watch?.reset()
+                trigSign = 0
+                endRef(t, null)
+                mirrorF0 = Double.NaN
+                nReject = 0
+                lastHoldEnd = t
+                lastTrustBreak = t
+                holdQuietUntil = t + c.holdQuietS
+            }
         }
         // ---- forward-axis epoch fit (trusted fixes only)
         val trusted = bMode == B_TIGHT && verdict == Verdict.NONE && t - lastTrustBreak > 10.0
@@ -746,7 +769,8 @@ internal class InertialCore(
      * [InertialConfig.reverseOnDeg] is the reversing test's (and the flip's); 30 s without a counted chord start afresh.
      * Over the last [InertialConfig.flipS] s the median angle must be [InertialConfig.turnMinDeg] or more with
      * [InertialConfig.turnShare] of the chords within [InertialConfig.turnSpreadDeg] of it (chords along the heading
-     * count too and keep a good offset's median near 0°).
+     * count too and keep a good offset's median near 0°). An offset only a few degrees wrong takes the same test over
+     * [InertialConfig.turnSlowS] s with [InertialConfig.turnSlowMinDeg] and [InertialConfig.turnSlowSpreadDeg].
      */
     private fun mountTurnVote(t: Double, de: Double, dn: Double, dt: Double, hs: Double, hsPrev: Double, tMid: Double): Boolean {
         val hsMean = 0.5 * (hs + hsPrev)
@@ -755,18 +779,33 @@ internal class InertialCore(
         val psi = headAt(tMid)?.first ?: return false
         val off = wrap(atan2(de, dn) - psi) * R2D
         if (abs(off) > c.reverseOnDeg) return false
-        if (t - turnLastT > 30.0) turnVotes.clear()
+        if (t - turnLastT > 30.0) {
+            turnVotes.clear()
+            turnSlowVotes.clear()
+        }
         turnLastT = t
         turnVotes.addLast(off to dt)
-        var span = turnVotes.sumOf { it.second }
-        while (turnVotes.size > 1 && span - turnVotes.first().second >= c.flipS) span -= turnVotes.removeFirst().second
-        if (span < c.flipS - 1e-9) return false
-        val offs = turnVotes.map { it.first }
-        val med = MountCalibrator.median(offs)
-        if (abs(med) < c.turnMinDeg) return false
-        if (offs.count { abs(it - med) <= c.turnSpreadDeg } < c.turnShare * offs.size) return false
+        if (c.turnSlowS > 0.0) turnSlowVotes.addLast(off to dt)
+        val med = steadyAngle(turnVotes, c.flipS, c.turnMinDeg, c.turnSpreadDeg)
+            ?: (if (c.turnSlowS > 0.0) steadyAngle(turnSlowVotes, c.turnSlowS, c.turnSlowMinDeg, c.turnSlowSpreadDeg) else null)
+            ?: return false
         turnMount(t, med)
         return true
+    }
+
+    /**
+     * The median angle of [votes] once they span [spanS] s (older ones are dropped), when it is [minDeg] or more with
+     * [InertialConfig.turnShare] of the angles within [spreadDeg] of it; else null.
+     */
+    private fun steadyAngle(votes: ArrayDeque<Pair<Double, Double>>, spanS: Double, minDeg: Double, spreadDeg: Double): Double? {
+        var span = votes.sumOf { it.second }
+        while (votes.size > 1 && span - votes.first().second >= spanS) span -= votes.removeFirst().second
+        if (span < spanS - 1e-9) return null
+        val offs = votes.map { it.first }
+        val med = MountCalibrator.median(offs)
+        if (abs(med) < minDeg) return null
+        if (offs.count { abs(it - med) <= spreadDeg } < c.turnShare * offs.size) return null
+        return med
     }
 
     /**
@@ -779,6 +818,7 @@ internal class InertialCore(
         reverseVotes = 0
         reverseFastS = 0.0
         turnVotes.clear()
+        turnSlowVotes.clear()
         if (ekf.ok) ekf.rotateHeading(offDeg * D2R)
         lastTrustBreak = t
     }
