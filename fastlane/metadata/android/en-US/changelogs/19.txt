@@ -1,0 +1,1 @@
+Auto with the inertial correction no longer slides away from the dish when the stored mount offset is a few degrees wrong: an offset 6° or more off is corrected after about 90 s of driving, a sideways hold ends after 90 s at most, and no hold starts while the dish has no GNSS of its own. Switching the mock GPS off and on starts the position afresh from the dish.

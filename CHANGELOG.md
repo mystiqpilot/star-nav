@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-11-28
+
 ### Changed
 - While the dish has no GNSS of its own (jammed, "Use Starlink positioning exclusively" switched on, or a dish fitted
   with a GPS emulator), Auto follows the dish's position and starts no sideways hold. That position is ±85 m and

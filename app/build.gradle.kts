@@ -34,8 +34,8 @@ android {
         applicationId = "tools.apachi.starlinknav"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.6.1"
+        versionCode = 19
+        versionName = "0.6.2"
     }
 
     signingConfigs {
