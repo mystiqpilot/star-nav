@@ -39,6 +39,7 @@ import tools.apachi.starlinknav.service.inertialServesApps
 fun MockScreen() {
     val mock by Live.mock.collectAsStateWithLifecycle()
     val inertial by Live.inertial.collectAsStateWithLifecycle()
+    val dish by Live.dish.collectAsStateWithLifecycle()
     val settings by App.instance.settings.flow.collectAsStateWithLifecycle()
     val now = rememberMonoNow()
     val inertialServing = inertialServesApps(inertial, mock, settings)
@@ -55,7 +56,7 @@ fun MockScreen() {
         MockSettingsCard(settings)
         MountCard(settings, inertial)
         MockOutputCard(mock, now)
-        InertialCard(inertial, settings, inertialServing, now)
+        InertialCard(inertial, settings, inertialServing, now, emulator = dish.gpsEmulatorSats != null)
     }
 }
 

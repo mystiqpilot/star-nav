@@ -53,6 +53,8 @@ import tools.apachi.starlinknav.core.log.proto.SessionHeader
 import tools.apachi.starlinknav.core.nav.Cutoff
 import tools.apachi.starlinknav.core.nav.CutoffTracker
 import tools.apachi.starlinknav.core.nav.DishPositionBounds
+import tools.apachi.starlinknav.core.nav.DishReachTracker
+import tools.apachi.starlinknav.core.nav.GpsEmulatorDetector
 import tools.apachi.starlinknav.core.nav.DishReboot
 import tools.apachi.starlinknav.core.nav.FixExtrapolator
 import tools.apachi.starlinknav.core.nav.ReceiverClock
@@ -122,6 +124,16 @@ class NavService : Service() {
     @Volatile private var mockPushes = 0L
     // Fed only from the dish poller's coroutine.
     private var cutoffs = CutoffTracker()
+    /** A GPS emulator in the dish (poller coroutine only). */
+    private val gpsEmulator = GpsEmulatorDetector()
+    /** How long the dish has not answered; fed by the poller, read by the publish loop under [reachLock]. */
+    private val reach = DishReachTracker()
+    private val reachLock = Any()
+    /** The "no answer from the dish" alert is out for the current stretch; false once another alert replaced it. */
+    @Volatile private var unreachableAlerted = false
+    /** An unreachable stretch is open (alerted, not yet ended) and how long it lasted at the last check, s. */
+    private var unreachableOpen = false
+    private var unreachableLastS = 0.0
     /** The dish-location fallback chain (poller coroutine only): why get_location is refused, the diagnostics standing in. */
     private val chain = DishLocationChain(::onLocationRefusal)
     /** Fed from the dish poller and from [sendCommand] (the command bus): every access holds [trackerLock]. */
@@ -206,6 +218,10 @@ class NavService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "starnav:service")
             .apply { acquire(12 * 60 * 60 * 1000L) }
         cutoffs = CutoffTracker(::onCutoff)
+        gpsEmulator.reset()
+        synchronized(reachLock) { reach.reset() }
+        unreachableAlerted = false
+        unreachableOpen = false
         synchronized(trackerLock) { reboots = RebootTracker(::onReboot) }
         served = FixExtrapolator()
         trust.reset()
@@ -474,6 +490,10 @@ class NavService : Service() {
             )
         }
         cutoffs.onCall(result, now)
+        if (result.kind == DishCallKind.STATUS) {
+            synchronized(reachLock) { reach.onStatus(now / 1e9, result.httpStatus != 0) }
+            trackGpsEmulator(result, now)
+        }
         CapabilityStore.record(result)
         synchronized(trackerLock) {
             reboots.onCall(result, now)
@@ -878,6 +898,16 @@ class NavService : Service() {
         updateNotificationAsync()
     }
 
+    /** Feeds the GPS emulator detector from a status result; publishes and logs only a change. */
+    private fun trackGpsEmulator(result: DishCallResult, now: Long) {
+        val g = if (result.ok) result.response?.dish_get_status?.gps_stats else null
+        gpsEmulator.onStatus(now / 1e9, g?.gps_valid, g?.inhibit_gps, g?.gps_sats)
+        val sats = gpsEmulator.sats
+        if (sats == Live.dish.value.gpsEmulatorSats) return
+        Live.dish.update { it.copy(gpsEmulatorSats = sats) }
+        event("dish_gps_emulator", if (sats != null) "state=on sats=$sats" else "state=off")
+    }
+
     /** Called by the tracker when the first status after a dish restart arrives. */
     private fun onReboot(r: DishReboot) {
         Live.reboot.update { it.copy(last = r, count = reboots.reboots.size) }
@@ -914,8 +944,9 @@ class NavService : Service() {
     }
 
     /** One alert slot: a fresh alert pops up, an update only changes the text; a non-[sticky] one goes away by itself. */
-    private fun alert(title: String, text: String, fresh: Boolean, sticky: Boolean, timeoutMs: Long = 20_000) {
+    private fun alert(title: String, text: String, fresh: Boolean, sticky: Boolean, timeoutMs: Long = 20_000, action: NotificationCompat.Action? = null) {
         val nm = getSystemService(NotificationManager::class.java)
+        unreachableAlerted = false
         if (fresh) nm.cancel(ALERT_ID)
         val b = NotificationCompat.Builder(this, App.CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_nav)
@@ -925,8 +956,49 @@ class NavService : Service() {
             .setContentIntent(openApp())
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
+        if (action != null) b.addAction(action)
         if (!sticky) b.setTimeoutAfter(timeoutMs).setAutoCancel(true)
         nm.notify(ALERT_ID, b.build())
+    }
+
+    /**
+     * Publish loop: with the mock on and the dish silent for [DishReachTracker.afterS], one alert per stretch (with a button
+     * that switches the mock off) and the since-time for the hero card; both end when the dish answers or the mock goes off.
+     */
+    private fun checkUnreachable() {
+        val now = SystemClock.elapsedRealtimeNanos()
+        val nowS = now / 1e9
+        val floorS = mockOnNs / 1e9
+        val (silentS, long) = synchronized(reachLock) {
+            if (mockEnabled) reach.unreachableS(nowS, floorS) to reach.isLong(nowS, floorS) else null to false
+        }
+        val since = if (silentS != null) now - (silentS * 1e9).toLong() else 0L
+        val published = Live.mock.value.dishUnreachableSinceNs
+        if ((since == 0L) != (published == 0L) || kotlin.math.abs(since - published) > 1_000_000_000L) {
+            Live.mock.update { it.copy(dishUnreachableSinceNs = since) }
+        }
+        if (long && silentS != null) {
+            unreachableLastS = silentS
+            if (!unreachableOpen) {
+                unreachableOpen = true
+                event("dish_unreachable", "start after_s=%.0f".format(Locale.ROOT, silentS))
+                alert(
+                    getString(R.string.notif_unreachable_title),
+                    getString(R.string.notif_unreachable_text, duration((silentS * 1000).toLong())),
+                    fresh = true, sticky = true,
+                    action = NotificationCompat.Action(0, getString(R.string.notif_action_mock_off), serviceIntent(1, ACTION_MOCK, false)),
+                )
+                unreachableAlerted = true
+            }
+        } else if (unreachableOpen) {
+            unreachableOpen = false
+            // Only our own alert is taken down: a cut-off or reboot alert may have replaced it.
+            if (unreachableAlerted) {
+                unreachableAlerted = false
+                getSystemService(NotificationManager::class.java).cancel(ALERT_ID)
+            }
+            event("dish_unreachable", "end after %.0f s".format(Locale.ROOT, unreachableLastS))
+        }
     }
 
     private suspend fun publishLoop() {
@@ -939,6 +1011,7 @@ class NavService : Service() {
             publishTrust(SystemClock.elapsedRealtimeNanos(), snapshot)
             checkFallback()
             checkCutoffAlert()
+            checkUnreachable()
             Live.phone.value = PhoneUi(
                 lastGps = phoneState.lastGps, lastGpsAtMonoNs = phoneState.lastGpsAtMonoNs, lastNetwork = phoneState.lastNetwork,
                 satsVisible = phoneState.satsVisible, satsUsed = phoneState.satsUsed, meanCn0Used = phoneState.meanCn0Used,
@@ -1035,7 +1108,7 @@ class NavService : Service() {
         val acc = i.accuracyM?.let { "%.0f".format(Locale.ROOT, it) } ?: "-"
         val sinceFix = "%.0f".format(Locale.ROOT, if (i.lastFixNs != 0L) (now - i.lastFixNs).coerceAtLeast(0L) / 1e9 else 0.0)
         // While the filter follows the dish: what its position is made from when that is not its own GNSS.
-        val tagged = { line: String -> regimeTagRes(i.dishRegime, short = true)?.let { getString(R.string.notif_line_tagged, line, getString(it)) } ?: line }
+        val tagged = { line: String -> regimeTagRes(i.dishRegime, short = true, emulator = Live.dish.value.gpsEmulatorSats != null)?.let { getString(R.string.notif_line_tagged, line, getString(it)) } ?: line }
         // Why the dish gives no position (a cut-off is said before this line).
         val why = Live.dish.value.refusal?.takeIf { cutoffs.active == null }?.let { getString(refusalWordsRes(it)) }
         return when (inertialLine(i, m, now)) {

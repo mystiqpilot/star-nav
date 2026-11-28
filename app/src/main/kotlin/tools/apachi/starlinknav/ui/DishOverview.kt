@@ -266,6 +266,7 @@ private fun ObstructionCard(s: DishGetStatusResponse) {
 private fun GnssCard(s: DishGetStatusResponse) {
     val colors = StarTheme.colors
     val g = s.gps_stats
+    val emulator = Live.dish.collectAsStateWithLifecycle().value.gpsEmulatorSats != null
     Section(stringResource(R.string.ov_gnss_title), ledger = true) {
         if (g == null) {
             Hint(stringResource(R.string.ov_not_reported))
@@ -273,7 +274,16 @@ private fun GnssCard(s: DishGetStatusResponse) {
         }
         KeyValueRow(
             stringResource(R.string.dish_gps),
-            pluralStringResource(if (g.gps_valid) R.plurals.dish_gps_valid else R.plurals.dish_gps_invalid, g.gps_sats, g.gps_sats), status = if (g.gps_valid) Status.OK else Status.BAD)
+            pluralStringResource(
+                when {
+                    g.gps_valid -> R.plurals.dish_gps_valid
+                    emulator -> R.plurals.dish_gps_emulator
+                    else -> R.plurals.dish_gps_invalid
+                },
+                g.gps_sats, g.gps_sats,
+            ),
+            status = if (g.gps_valid) Status.OK else if (emulator) Status.WARN else Status.BAD,
+        )
         if (g.no_sats_after_ttff) KeyValueRow(stringResource(R.string.ov_no_sats_after_ttff), stringResource(R.string.common_yes), status = Status.WARN)
         KeyValueRow(stringResource(R.string.ov_gnss_inhibit), stringResource(if (g.inhibit_gps) R.string.ov_gnss_inhibited else R.string.ov_gnss_allowed), status = if (g.inhibit_gps) Status.WARN else null)
         // Absent before firmware 2026.09, where it reads as 0 (reset): show only a real state.

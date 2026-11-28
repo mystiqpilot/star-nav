@@ -251,6 +251,11 @@ class FakeDishSimulation(
     private val faultAtS: Double = 0.0,
     private val faultRampS: Double = 0.0,
     private val faultForS: Double = 0.0,
+    /**
+     * A GPS emulator in the dish: the status always reports `gps_valid` false, `inhibit_gps` false and this many
+     * satellites (10 in the recordings); null = a normal receiver.
+     */
+    private val gpsEmulatorSats: Int? = null,
     private val startNs: Long = System.nanoTime(),
     private val clock: () -> Long = System::nanoTime,
     private val wallClockMs: () -> Long = System::currentTimeMillis,
@@ -610,9 +615,13 @@ class FakeDishSimulation(
         return DishGetStatusResponse(
             device_info = deviceInfo(),
             device_state = DeviceState(uptime_s = uptime),
-            gps_stats = DishGpsStats(
-                gps_valid = !gpsInhibited && !booting, gps_sats = if (gpsInhibited) 0 else if (tr.spoofed) 9 else 17, inhibit_gps = gpsInhibited,
-            ),
+            gps_stats = if (gpsEmulatorSats != null) {
+                DishGpsStats(gps_valid = false, gps_sats = gpsEmulatorSats, inhibit_gps = false)
+            } else {
+                DishGpsStats(
+                    gps_valid = !gpsInhibited && !booting, gps_sats = if (gpsInhibited) 0 else if (tr.spoofed) 9 else 17, inhibit_gps = gpsInhibited,
+                )
+            },
             stow_requested = stowed,
             outage = outage,
             alerts = DishAlerts(

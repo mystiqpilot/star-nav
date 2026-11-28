@@ -52,7 +52,7 @@ fun MockHeroCard(details: Boolean = true) {
     val dishDown = dishLive.last[DishCallKind.STATUS]?.result?.httpStatus == 0
     // Auto with the correction on: apps get the filter's position (its state is the hero line).
     val inertialServing = inertialServesApps(inertial, mock, settings)
-    MockHero(mock, cutoff, dishDown, now, enabled = hasLocation, inertial = inertial.takeIf { inertialServing }, details = details, refusal = dishLive.refusal)
+    MockHero(mock, cutoff, dishDown, now, enabled = hasLocation, inertial = inertial.takeIf { inertialServing }, details = details, refusal = dishLive.refusal, emulator = dishLive.gpsEmulatorSats != null)
 }
 
 /**
@@ -71,7 +71,7 @@ fun MockStatusRow() {
     val hasLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     val dishDown = dishLive.last[DishCallKind.STATUS]?.result?.httpStatus == 0
     val inertialServing = inertialServesApps(inertial, mock, settings)
-    val (line, status) = mockStatusLine(mock, cutoff, dishDown, now, inertial.takeIf { inertialServing }, dishLive.refusal)
+    val (line, status) = mockStatusLine(mock, cutoff, dishDown, now, inertial.takeIf { inertialServing }, dishLive.refusal, dishLive.gpsEmulatorSats != null)
     Section(stringResource(R.string.mock_switch_title)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -90,7 +90,7 @@ fun MockStatusRow() {
 }
 
 @Composable
-private fun MockHero(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Long, enabled: Boolean, inertial: InertialUi?, details: Boolean, refusal: LocationRefusal? = null) {
+private fun MockHero(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Long, enabled: Boolean, inertial: InertialUi?, details: Boolean, refusal: LocationRefusal? = null, emulator: Boolean = false) {
     val ctx = LocalContext.current
     Section(stringResource(R.string.mock_switch_title)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -104,8 +104,13 @@ private fun MockHero(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Lon
                 modifier = Modifier.scale(1.25f).padding(start = Space.m, end = Space.s),
             )
         }
-        val (line, status) = mockStatusLine(mock, cutoff, dishDown, now, inertial, refusal)
+        val (line, status) = mockStatusLine(mock, cutoff, dishDown, now, inertial, refusal, emulator)
         StatusLine(status, line)
+        // The dish has not answered for a while with the mock on: apps get only a coarse network position, or none.
+        if (mock.enabled && mock.dishUnreachableSinceNs != 0L) {
+            val silentMs = (now - mock.dishUnreachableSinceNs) / 1_000_000
+            if (silentMs >= UNREACHABLE_HINT_MS) Hint(stringResource(R.string.home_hint_unreachable, duration(silentMs)))
+        }
         // `details` off where the page shows them in a card of their own (Mock GPS).
         if (mock.enabled && details) {
             KeyValueTable {
@@ -125,8 +130,8 @@ private fun MockHero(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Lon
  * else the plain one (off, waiting, cut off, fallback, no fix, serving).
  */
 @Composable
-fun mockStatusLine(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Long, inertial: InertialUi?, refusal: LocationRefusal? = null): Pair<String, Status> =
-    inertial?.let { inertialHeroLine(mock, it, cutoff, now, refusal) } ?: heroLine(mock, cutoff, dishDown, now, refusal)
+fun mockStatusLine(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Long, inertial: InertialUi?, refusal: LocationRefusal? = null, emulator: Boolean = false): Pair<String, Status> =
+    inertial?.let { inertialHeroLine(mock, it, cutoff, now, refusal, emulator) } ?: heroLine(mock, cutoff, dishDown, now, refusal)
 
 @Composable
 private fun heroLine(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Long, refusal: LocationRefusal?): Pair<String, Status> {
@@ -160,13 +165,13 @@ private fun heroLine(mock: MockUi, cutoff: CutoffUi, dishDown: Boolean, now: Lon
  * "waiting"), and when a network fix went to apps as it came (the plain fallback lines).
  */
 @Composable
-private fun inertialHeroLine(mock: MockUi, i: InertialUi, cutoff: CutoffUi, now: Long, refusal: LocationRefusal?): Pair<String, Status>? {
+private fun inertialHeroLine(mock: MockUi, i: InertialUi, cutoff: CutoffUi, now: Long, refusal: LocationRefusal?, emulator: Boolean): Pair<String, Status>? {
     if (mock.lastPushMonoNs == 0L) return null
     val acc = i.accuracyM?.f(0) ?: "-"
     val sinceFix = (if (i.lastFixNs != 0L) ((now - i.lastFixNs) / 1e9).coerceAtLeast(0.0) else 0.0).f(0)
     val active = cutoff.active
     // While the filter follows the dish: what the dish's position is made from, when that is not its own GNSS.
-    val tag = regimeTagRes(i.dishRegime, short = false)?.let { stringResource(it) }
+    val tag = regimeTagRes(i.dishRegime, short = false, emulator = emulator)?.let { stringResource(it) }
     val followed = if (tag != null) Status.WARN else Status.OK
     // Why the dish gives no position, when get_location is refused (a cut-off has its own lines).
     val why = refusal?.let { stringResource(refusalWordsRes(it)) }
@@ -201,8 +206,15 @@ private fun inertialHeroLine(mock: MockUi, i: InertialUi, cutoff: CutoffUi, now:
  * is trusted or its state is not known: Starlink-only (no dish GNSS, ≈ 85 m), or the phone's own GPS distrusted.
  */
 @StringRes
-fun regimeTagRes(r: DishGnssRegime, short: Boolean): Int? = when (r) {
-    DishGnssRegime.STARLINK_ONLY -> if (short) R.string.regime_tag_starlink_only_short else R.string.regime_tag_starlink_only
+fun regimeTagRes(r: DishGnssRegime, short: Boolean, emulator: Boolean): Int? = when (r) {
+    DishGnssRegime.STARLINK_ONLY -> when {
+        emulator -> if (short) R.string.regime_tag_emulator_short else R.string.regime_tag_emulator
+        short -> R.string.regime_tag_starlink_only_short
+        else -> R.string.regime_tag_starlink_only
+    }
     DishGnssRegime.SUSPECT -> R.string.regime_tag_suspect
     DishGnssRegime.TRUSTED, DishGnssRegime.UNKNOWN -> null
 }
+
+/** The hero card names an unanswering dish after this long (the service alerts at the same time). */
+private const val UNREACHABLE_HINT_MS = 120_000L

@@ -151,7 +151,16 @@ private fun DishStatusCard(dish: DishUi, reboot: RebootUi, now: Long) {
         val g = s.gps_stats
         KeyValueRow(
             stringResource(R.string.dish_gps),
-            pluralStringResource(if (g?.gps_valid == true) R.plurals.dish_gps_valid else R.plurals.dish_gps_invalid, g?.gps_sats ?: 0, g?.gps_sats ?: 0), status = if (g?.gps_valid == true) Status.OK else Status.BAD)
+            pluralStringResource(
+                when {
+                    g?.gps_valid == true -> R.plurals.dish_gps_valid
+                    dish.gpsEmulatorSats != null -> R.plurals.dish_gps_emulator
+                    else -> R.plurals.dish_gps_invalid
+                },
+                g?.gps_sats ?: 0, g?.gps_sats ?: 0,
+            ),
+            status = if (g?.gps_valid == true) Status.OK else if (dish.gpsEmulatorSats != null) Status.WARN else Status.BAD,
+        )
         // Absent before firmware 2026.09, where it reads as 0 (FILTER_RESET): show only real values.
         g?.pnt_filter_convergence_state?.takeIf { it != 0 }?.let { KeyValueRow(stringResource(R.string.dish_pnt_filter), AttitudeState.name(it)) }
         if (g?.inhibit_gps == true) KeyValueRow("inhibit_gps", "true", status = Status.WARN)

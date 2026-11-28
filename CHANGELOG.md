@@ -6,6 +6,13 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A dish whose GPS receiver is fed by a GPS emulator (the same satellite count all the time, never a valid fix) is
+  named as such on the Position and Starlink pages and in the mock GPS status, instead of "INVALID" in red. Its
+  position comes from Starlink alone, about ±85 m.
+- A notice when the mock GPS is on and the dish has not answered for two minutes, with a button that switches the
+  mock off so that apps use the phone's own GPS again.
+
 ## [0.6.2] - 2026-11-28
 
 ### Changed

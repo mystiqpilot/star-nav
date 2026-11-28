@@ -82,6 +82,10 @@
         <item quantity="one">INVALID · %d sat</item>
         <item quantity="other">INVALID · %d sats</item>
     </plurals>
+    <plurals name="dish_gps_emulator">
+        <item quantity="one">GPS emulator · %d sat</item>
+        <item quantity="other">GPS emulator · %d sats</item>
+    </plurals>
     <string name="dish_pnt_filter">pnt filter</string>
     <string name="dish_attitude">attitude</string>
     <string name="dish_tilt">tilt</string>
@@ -479,6 +483,8 @@
     <string name="reboot_cause_not_reported">The dish did not report a reason</string>
     <string name="notif_reboot_title">Starlink dish restarted</string>
     <string name="notif_reboot_text">%1$s. No dish position for %2$s.</string>
+    <string name="notif_unreachable_title">No answer from the dish</string>
+    <string name="notif_unreachable_text">The dish has not answered for %1$s. Apps get only a coarse network position, or none. If the dish is switched off or out of Wi-Fi range, switch the mock GPS off so that apps use the phone\'s own GPS again.</string>
     <string name="dish_update">software update</string>
     <string name="dish_update_waiting">waiting for a restart</string>
     <string name="dish_update_waiting_at">waiting for a restart, planned %1$s</string>
@@ -491,6 +497,7 @@
     <string name="dish_restarts_value">%1$s · last %2$s ago: %3$s</string>
     <string name="dish_restarts_none">none seen</string>
     <string name="home_update_soon">The dish will restart at %1$s to install a downloaded software update: a minute or two without its position.</string>
+    <string name="home_hint_unreachable">No answer from the dish for %1$s. If it is switched off or out of range, switch the mock GPS off: apps then use the phone\'s own GPS again.</string>
     <string name="report_lane_reboot">Dish restarting</string>
     <string name="report_readout_reboot">dish restarting</string>
     <string name="report_reboots">dish restarts</string>
@@ -1386,6 +1393,7 @@
     <string name="pos_dish_unreachable">The dish does not answer. Check the Wi-Fi and the dish address (Starlink, Connection).</string>
     <string name="pos_dish_restarting">The dish is restarting: no position for a minute or two</string>
     <string name="pos_dish_restarted">Restarted %1$s ago: %2$s</string>
+    <string name="pos_dish_gps_emulator_hint">The dish\'s GPS receiver reports the same %1$s satellites all the time and never a valid fix: a GPS emulator in the dish (an anti-spoofing module), or a synthetic signal the dish rejects. Its position comes from Starlink alone, about ±85 m.</string>
     <string name="pos_gps_title">GPS</string>
     <string name="pos_gps_trusted">Trusted: it agrees with Starlink</string>
     <string name="pos_gps_distrusted">Distrusted</string>
@@ -1462,6 +1470,8 @@
     <!-- The dish's GNSS regime and the phone flag in the status lines and the inertial card -->
     <string name="regime_tag_starlink_only">Starlink only, no dish GNSS</string>
     <string name="regime_tag_starlink_only_short">no dish GNSS</string>
+    <string name="regime_tag_emulator">Starlink only, GPS emulator in the dish</string>
+    <string name="regime_tag_emulator_short">GPS emulator</string>
     <string name="regime_tag_suspect">phone GPS distrusted</string>
     <string name="home_line_inertial_tracking_tag">Auto, corrected · %1$s · ±%2$s m</string>
     <string name="home_line_inertial_no_mount_tag">Auto, dish position: the sideways correction waits for the mount offset · %1$s · ±%2$s m</string>
@@ -1474,6 +1484,7 @@
     <string name="inertial_regime">Dish position from</string>
     <string name="inertial_regime_gnss">the dish\'s GNSS</string>
     <string name="inertial_regime_starlink_only">the Starlink link only (no dish GNSS)</string>
+    <string name="inertial_regime_emulator">the Starlink link only (GPS emulator in the dish)</string>
     <string name="inertial_regime_suspect">the dish\'s GNSS, in doubt (phone GPS distrusted)</string>
     <string name="inertial_regime_unknown">unknown (no recent dish status)</string>
     <string name="inertial_regime_floor">%1$s · floor %2$s\u00A0m</string>

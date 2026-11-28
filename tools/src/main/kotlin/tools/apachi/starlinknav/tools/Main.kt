@@ -53,6 +53,7 @@ private const val USAGE = """slnav — starlink-nav desktop tools
                   [--reboot-every 0] [--reboot-reason 2] [--reboot-down 40] [--no-update]
                   [--deny-set-config true|false] [--allow-set-config] [--unimplemented a,b,...]
                   [--mount-offset -177] [--fault-sideways METRES --fault-at S [--fault-ramp S] [--fault-for S]]
+                  [--gps-emulator [N]]
                   [--router-port N] [--router-reboot-down 30] [--router-deny-set-config]
                   [--router-unimplemented a,b,...] [--route FILE]
       Synthetic dish (gRPC-Web) circling in Kyiv at 12 m/s, or with --route FILE driving that road there and back
@@ -71,6 +72,8 @@ private const val USAGE = """slnav — starlink-nav desktop tools
       serves the position from it (its fallback chain), unless --no-diagnostics-location withholds it too (then the dish
       gives no position at all: dead reckoning and the network fallback). During a --disable-every cut-off and with
       --location-off the diagnostics' location is withheld like a real Mini's (enabled false, zero coordinates and fix time).
+      --gps-emulator [N] makes the status report a GPS emulator in the dish: gps_valid false, inhibit_gps false and always N
+      satellites (default 10); the position answers stay as they are.
       It starts with a software update waiting (unless --no-update); a restart (the reboot command,
       or every --reboot-every seconds, then reporting RebootReason --reboot-reason) leaves it silent
       for --reboot-down seconds and installs the update.
@@ -375,6 +378,7 @@ private fun fakeDish(o: Opts) {
         faultRampS = o.value("--fault-ramp")?.toDouble() ?: 0.0,
         faultForS = o.value("--fault-for")?.toDouble() ?: 0.0,
         route = o.value("--route")?.let { readRoute(File(it)) }.orEmpty(),
+        gpsEmulatorSats = if (o.flag("--gps-emulator")) o.value("--gps-emulator")?.toInt() ?: 10 else null,
     )
     val bind = o.value("--bind") ?: "127.0.0.1"
     val server = FakeDishServer(sim, bind, o.value("--port")?.toInt() ?: DishClient.WEB_PORT)

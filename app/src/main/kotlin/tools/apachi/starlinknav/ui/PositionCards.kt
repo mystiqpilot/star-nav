@@ -74,6 +74,7 @@ internal fun StarlinkCard(
 ) {
     val colors = StarTheme.colors
     val statusCall = dish.last[DishCallKind.STATUS]
+    val emulatorSats = dish.gpsEmulatorSats
     // The last status failed in transport, or none came for a few seconds: the dish (or its Wi-Fi) is gone.
     val unreachable = statusCall != null && (statusCall.result.httpStatus == 0 || (now - statusCall.atMonoNs) / 1e9 > UNREACHABLE_AFTER_S)
     val wallS = System.currentTimeMillis() / 1000
@@ -132,8 +133,15 @@ internal fun StarlinkCard(
                 gps?.let { g ->
                     KeyValueRow(
                         stringResource(R.string.pos_field_satellites),
-                        pluralStringResource(if (g.gps_valid) R.plurals.dish_gps_valid else R.plurals.dish_gps_invalid, g.gps_sats, g.gps_sats),
-                        status = if (g.gps_valid) Status.OK else Status.BAD,
+                        pluralStringResource(
+                            when {
+                                g.gps_valid -> R.plurals.dish_gps_valid
+                                emulatorSats != null -> R.plurals.dish_gps_emulator
+                                else -> R.plurals.dish_gps_invalid
+                            },
+                            g.gps_sats, g.gps_sats,
+                        ),
+                        status = if (g.gps_valid) Status.OK else if (emulatorSats != null) Status.WARN else Status.BAD,
                     )
                 }
                 heading?.let {
@@ -144,6 +152,7 @@ internal fun StarlinkCard(
                 }
             }
         }
+        if (emulatorSats != null && gps != null) Hint(stringResource(R.string.pos_dish_gps_emulator_hint, emulatorSats.toString()))
         reboot.last?.takeIf { now - it.backNs < RECENT_RESTART_NS }?.let { last ->
             Hint(stringResource(R.string.pos_dish_restarted, duration((now - last.backNs) / 1_000_000), rebootCause(last)))
         }

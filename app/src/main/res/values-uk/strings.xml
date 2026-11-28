@@ -77,6 +77,12 @@
         <item quantity="many">НЕВАЛІДНО · %d супутників</item>
         <item quantity="other">НЕВАЛІДНО · %d супутника</item>
     </plurals>
+    <plurals name="dish_gps_emulator">
+        <item quantity="one">емулятор GPS · %d супутник</item>
+        <item quantity="few">емулятор GPS · %d супутники</item>
+        <item quantity="many">емулятор GPS · %d супутників</item>
+        <item quantity="other">емулятор GPS · %d супутника</item>
+    </plurals>
     <string name="dish_pnt_filter">фільтр PNT</string>
     <string name="dish_attitude">орієнтація</string>
     <string name="dish_tilt">нахил</string>
@@ -457,6 +463,8 @@
     <string name="reboot_cause_not_reported">Антена не повідомила причину</string>
     <string name="notif_reboot_title">Антена Starlink перезапустилася</string>
     <string name="notif_reboot_text">%1$s. Без позиції антени %2$s.</string>
+    <string name="notif_unreachable_title">Антена не відповідає</string>
+    <string name="notif_unreachable_text">Антена не відповідає вже %1$s. Застосунки отримують лише грубу позицію мережі або жодної. Якщо антену вимкнено або вона поза досяжністю Wi-Fi, вимкніть фіктивний GPS, щоб застосунки знову користувалися власним GPS смартфона.</string>
     <string name="dish_update">оновлення ПЗ</string>
     <string name="dish_update_waiting">чекає на перезапуск</string>
     <string name="dish_update_waiting_at">чекає на перезапуск, заплановано %1$s</string>
@@ -469,6 +477,7 @@
     <string name="dish_restarts_value">%1$s · останній %2$s тому: %3$s</string>
     <string name="dish_restarts_none">не було</string>
     <string name="home_update_soon">Антена перезапуститься о %1$s, щоб установити завантажене оновлення ПЗ: хвилину-дві без її позиції.</string>
+    <string name="home_hint_unreachable">Антена не відповідає вже %1$s. Якщо її вимкнено або вона поза досяжністю, вимкніть фіктивний GPS: застосунки знову користуватимуться власним GPS смартфона.</string>
     <string name="report_lane_reboot">Перезапуск антени</string>
     <string name="report_readout_reboot">антена перезапускається</string>
     <string name="report_reboots">перезапуски антени</string>
@@ -1357,6 +1366,7 @@
     <string name="pos_dish_unreachable">Антена не відповідає. Перевірте Wi-Fi і адресу антени (Starlink, З\'єднання).</string>
     <string name="pos_dish_restarting">Антена перезапускається: позиції не буде хвилину-дві</string>
     <string name="pos_dish_restarted">Перезапуск %1$s тому: %2$s</string>
+    <string name="pos_dish_gps_emulator_hint">GPS-приймач антени весь час повідомляє ті самі %1$s супутників і жодного дійсного рішення: в антені стоїть емулятор GPS (модуль проти спуфінгу) або вона відкидає штучний сигнал. Її позиція надходить лише від Starlink, приблизно ±85 м.</string>
     <string name="pos_gps_title">GPS</string>
     <string name="pos_gps_trusted">Довіряємо: збігається зі Starlink</string>
     <string name="pos_gps_distrusted">Не довіряємо</string>
@@ -1433,6 +1443,8 @@
     <!-- The dish's GNSS regime and the phone flag in the status lines and the inertial card -->
     <string name="regime_tag_starlink_only">лише Starlink, без GNSS антени</string>
     <string name="regime_tag_starlink_only_short">без GNSS антени</string>
+    <string name="regime_tag_emulator">лише Starlink, в антені емулятор GPS</string>
+    <string name="regime_tag_emulator_short">емулятор GPS</string>
     <string name="regime_tag_suspect">GPS смартфона не довіряємо</string>
     <string name="home_line_inertial_tracking_tag">Авто, з корекцією · %1$s · ±%2$s м</string>
     <string name="home_line_inertial_no_mount_tag">Авто, позиція антени: бічна корекція чекає на зсув кріплення · %1$s · ±%2$s м</string>
@@ -1445,6 +1457,7 @@
     <string name="inertial_regime">Джерело позиції антени</string>
     <string name="inertial_regime_gnss">GNSS антени</string>
     <string name="inertial_regime_starlink_only">лише зв\'язок Starlink (без GNSS антени)</string>
+    <string name="inertial_regime_emulator">лише зв\'язок Starlink (в антені емулятор GPS)</string>
     <string name="inertial_regime_suspect">GNSS антени під сумнівом (GPS смартфона не довіряємо)</string>
     <string name="inertial_regime_unknown">невідомо (немає свіжого стану антени)</string>
     <string name="inertial_regime_floor">%1$s · нижня межа %2$s\u00A0м</string>

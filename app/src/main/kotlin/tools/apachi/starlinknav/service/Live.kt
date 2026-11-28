@@ -46,6 +46,8 @@ data class DishUi(
     val refusalMessage: String? = null,
     /** The last time the diagnostics' position stood in for a refused `get_location` (monotonic ns, 0 = never). */
     val diagnosticsPositionNs: Long = 0,
+    /** A GPS emulator feeds the dish's GPS receiver (the same satellite count all the time, never a valid fix): non-null = detected, that count. */
+    val gpsEmulatorSats: Int? = null,
 )
 
 data class PhoneUi(
@@ -91,6 +93,8 @@ data class MockUi(
     val fallbackAccuracyM: Float? = null,
     /** Whether Android's network provider was on when the fallback started (Google Location Accuracy). */
     val networkEnabled: Boolean? = null,
+    /** The dish has not answered while the mock is on: the monotonic ns the count started (0 = reached or mock off). */
+    val dishUnreachableSinceNs: Long = 0,
 )
 
 data class DeliveryUi(val ok: Boolean, val offsetM: Double, val isMock: Boolean, val atMonoNs: Long)

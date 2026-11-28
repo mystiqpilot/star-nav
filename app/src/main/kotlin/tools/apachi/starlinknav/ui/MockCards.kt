@@ -83,7 +83,7 @@ val DELIVERY_ORDER = listOf("gps", "network", "fused", "gms_fused")
 
 /** The inertial filter as the service runs it: state, accuracy, sideways offset, IMU, mount offset, counts. */
 @Composable
-fun InertialCard(i: InertialUi, settings: SettingsSnapshot, serving: Boolean, now: Long) {
+fun InertialCard(i: InertialUi, settings: SettingsSnapshot, serving: Boolean, now: Long, emulator: Boolean = false) {
     Section(stringResource(R.string.inertial_title)) {
         KeyValueTable {
             KeyValueRow(
@@ -116,7 +116,7 @@ fun InertialCard(i: InertialUi, settings: SettingsSnapshot, serving: Boolean, no
                 // under the accuracy; and the phone flag from the GPS check, which raises the same floor.
                 KeyValueRow(
                     stringResource(R.string.inertial_regime),
-                    regimeText(i),
+                    regimeText(i, emulator),
                     status = if (i.dishRegime == DishGnssRegime.STARLINK_ONLY || i.dishRegime == DishGnssRegime.SUSPECT) Status.WARN else null,
                 )
                 KeyValueRow(
@@ -147,11 +147,11 @@ fun InertialCard(i: InertialUi, settings: SettingsSnapshot, serving: Boolean, no
 
 /** The dish's GNSS regime as the filter reports it, with the accuracy floor it puts under the output when there is one. */
 @Composable
-fun regimeText(i: InertialUi): String {
+fun regimeText(i: InertialUi, emulator: Boolean = false): String {
     val regime = stringResource(
         when (i.dishRegime) {
             DishGnssRegime.TRUSTED -> R.string.inertial_regime_gnss
-            DishGnssRegime.STARLINK_ONLY -> R.string.inertial_regime_starlink_only
+            DishGnssRegime.STARLINK_ONLY -> if (emulator) R.string.inertial_regime_emulator else R.string.inertial_regime_starlink_only
             DishGnssRegime.SUSPECT -> R.string.inertial_regime_suspect
             DishGnssRegime.UNKNOWN -> R.string.inertial_regime_unknown
         },
