@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
 ### Added
 - A dish whose GPS receiver is fed by a GPS emulator (the same satellite count all the time, never a valid fix) is
   named as such on the Position and Starlink pages and in the mock GPS status, instead of "INVALID" in red. Its
