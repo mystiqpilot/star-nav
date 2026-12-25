@@ -756,11 +756,15 @@ class NavService : Service() {
     private fun checkFallback() {
         val now = SystemClock.elapsedRealtimeNanos()
         synchronized(fallbackLock) {
+            // Not in a speed cut-off: the dish answers, so the phone is on the moving dish's Wi-Fi and Android's network
+            // position is where that access point was seen before (0.3-3.5 km off on a drive). The network provider
+            // stays mocked and the dead reckoning (or the last position) is what apps keep.
+            val cutOff = cutoffs.active != null
             if (fallbackSinceNs != 0L) {
-                if (!mockEnabled || !fallbackWanted()) endFallback("off")
+                if (!mockEnabled || !fallbackWanted()) endFallback("off") else if (cutOff) endFallback("cut-off")
                 return
             }
-            if (!mockEnabled || !fallbackWanted() || now - maxOf(lastDishPushNs, mockOnNs) < FALLBACK_AFTER_NS) return
+            if (cutOff || !mockEnabled || !fallbackWanted() || now - maxOf(lastDishPushNs, mockOnNs) < FALLBACK_AFTER_NS) return
             mock.releaseNetwork()
             fallbackSinceNs = now
             fallbackFixes = 0

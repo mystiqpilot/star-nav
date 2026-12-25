@@ -32,6 +32,8 @@ private class Synth(
     val net: ((Double) -> Boolean)? = null,
     val netNoiseM: Double = 15.0,
     val mount: Double = -177.0,
+    /** False: the dish does not answer at all then (unreachable), unlike a cut-off, where the status goes on. */
+    val statusOk: (Double) -> Boolean = { true },
 ) {
     sealed class In(val t: Double, val order: Int)
     class Tick(t: Double, val acc: DoubleArray, val gyr: DoubleArray) : In(t, 0)
@@ -66,7 +68,7 @@ private class Synth(
         for (k in 1 until tEnd.toInt()) {
             val tr = k + 0.45
             val tf = tr - 0.45
-            ev += Status(k + 0.2, wrapDeg(head(k + 0.2) + mount))
+            if (statusOk(k + 0.2)) ev += Status(k + 0.2, wrapDeg(head(k + 0.2) + mount))
             if (k % 10 == 0) ev += Diag(k + 0.3, 0.45)
             if (net?.invoke(k + 0.6) == true) {
                 val q = truth(k + 0.6)
@@ -404,7 +406,8 @@ class InertialNavTest {
 
     @Test
     fun pushStopsWhenDeadReckoningIsTooUncertainAndResumesWithAuto() {
-        val synth = Synth(260.0, head = { 45.0 }, autoOk = { it < 30.0 || it >= 200.0 })
+        // the dish is unreachable (no status either); through a cut-off see deadReckoningRunsThroughACutOff...
+        val synth = Synth(260.0, head = { 45.0 }, autoOk = { it < 30.0 || it >= 200.0 }, statusOk = { it < 30.0 || it >= 200.0 })
         val ev = ArrayList<Triple<Double, String, String>>()
         val out = synth.run(InertialConfig.SHIPPED, useImu = false, events = ev)
         val gap = out.filter { it.t in 32.5..199.9 }
@@ -416,6 +419,34 @@ class InertialNavTest {
         assertTrue(ev.any { it.second == "push_stop" })
         val back = out.filter { it.t > 201.0 }
         assertTrue(back.all { it.out != null && it.state == InertialState.TRACKING && it.err < 5.0 }, "back on AUTO")
+    }
+
+    @Test
+    fun deadReckoningRunsThroughACutOffWhileTheDishStillAnswersStatus() {
+        // 170 s without a position, the status (dish heading) goes on, the road bends 40°, the car slows a little
+        val head = { t: Double -> 45.0 + 40.0 * minOf(maxOf(t - 60.0, 0.0), 20.0) / 20.0 }
+        val speed = { t: Double -> if (t < 100) 20.0 else 18.0 }
+        val synth = Synth(260.0, head = head, speed = speed, autoOk = { it < 30.0 || it >= 200.0 })
+        val ev = ArrayList<Triple<Double, String, String>>()
+        val gap = synth.run(InertialConfig.SHIPPED, events = ev).filter { it.t in 32.5..199.9 }
+        assertTrue(gap.all { it.out != null && it.state == InertialState.DEAD_RECKONING }, "served to the end: ${gap.firstOrNull { it.out == null }?.t}")
+        assertTrue(ev.none { it.second == "push_stop" }, "$ev")
+        assertTrue(gap.all { it.err <= it.out!!.accuracyM }, "told accuracy covers the error")
+        assertTrue(gap.last().err < 0.15 * 20.0 * 170.0, "end error ${gap.last().err}")
+        assertTrue(gap.last().out!!.accuracyM > 300.0, "told accuracy grew past the old limit: ${gap.last().out!!.accuracyM}")
+        // the same gap with the old limits (the switch off) stops
+        val old = synth.run(InertialConfig.SHIPPED.copy(so = InertialConfig.SHIPPED.so.copy(aliveDrAccM = 0.0))).filter { it.t in 32.5..199.9 }
+        assertTrue(old.any { it.out == null }, "old limits stop the push")
+    }
+
+    @Test
+    fun networkFixesAreIgnoredWhileTheDishStillAnswers() {
+        // a cut-off: status goes on; network fixes 2 km off that claim 25 m must not move the dead reckoning
+        fun drive(net: Boolean) = Synth(120.0, head = { 45.0 }, autoOk = { it < 30.0 || it >= 100.0 }, net = if (net) ({ it.toInt() % 5 == 0 }) else null, netNoiseM = 2000.0)
+            .run(InertialConfig.SHIPPED, useImu = false).filter { it.t in 30.5..99.9 }
+        val with = drive(true)
+        assertTrue(with.none { it.state == InertialState.NETWORK_AIDED })
+        assertEquals(drive(false).map { it.out?.e to it.out?.n }, with.map { it.out?.e to it.out?.n })
     }
 
     @Test
@@ -431,13 +462,14 @@ class InertialNavTest {
     fun networkFixesHoldTheDeadReckoningInALongOutage() {
         // the car slows from 15 to 5 m/s inside a 100 s outage; no IMU, so dead reckoning keeps 15 m/s
         val speed = { t: Double -> if (t < 35) 15.0 else if (t < 45) 15.0 - (t - 35) else 5.0 }
-        val net = Synth(150.0, head = { 45.0 }, speed = speed, autoOk = { it < 30.0 || it >= 130.0 }, net = { it.toInt() % 5 == 0 })
+        val net = Synth(150.0, head = { 45.0 }, speed = speed, autoOk = { it < 30.0 || it >= 130.0 }, statusOk = { it < 30.0 || it >= 130.0 }, net = { it.toInt() % 5 == 0 })
         val ev = ArrayList<Triple<Double, String, String>>()
         val aided = net.run(InertialConfig.SHIPPED, useImu = false, events = ev).filter { it.t in 30.5..129.9 }
         val alone = net.run(InertialConfig.SHIPPED.copy(network = false), useImu = false).filter { it.t in 30.5..129.9 }
         assertTrue(aided.any { it.state == InertialState.NETWORK_AIDED }, "network-aided state")
-        val late = aided.filter { it.t > 60 }
-        assertTrue(late.all { it.out != null && it.err < 100.0 && it.err <= it.out.accuracyM }, "aided max ${late.maxOf { it.err }}")
+        // (the dish is unreachable, so there is no dish heading either: the push stops on the cross-track limit between fixes)
+        val late = aided.filter { it.t > 60 && it.out != null }
+        assertTrue(late.size > 30 && late.all { it.err < 100.0 && it.err <= it.out!!.accuracyM }, "aided max ${late.maxOf { it.err }} n ${late.size}")
         val lateAlone = alone.filter { it.t in 60.0..70.0 && it.out != null }
         assertTrue(lateAlone.isEmpty() || lateAlone.minOf { it.err } > 2 * late.filter { it.t <= 70 }.maxOf { it.err }, "network helps")
         // network fixes are ignored while AUTO answers

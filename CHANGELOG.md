@@ -13,6 +13,15 @@ All notable changes to this project are listed here. The format follows
 - A notice when the mock GPS is on and the dish has not answered for two minutes, with a button that switches the
   mock off so that apps use the phone's own GPS again.
 
+### Changed
+- Auto with the inertial correction now keeps giving a position through a whole speed cut-off (the dish refuses its
+  position while the car is faster than the plan allows, for 15 s to 5 min, but still reports its heading). The
+  position is carried on from the dish heading and the phone's motion sensors, with an accuracy that grows honestly:
+  on a recorded drive with 19 such cut-offs it was 20-470 m from the dish's position when that came back, about 8 %
+  of the distance driven. Before, the position stopped after about 40 s.
+- The network fallback is not used during a speed cut-off. The phone is on the moving dish's Wi-Fi then, and
+  Android's network position was 0.3-3.5 km off on that drive.
+
 ## [0.6.2] - 2026-11-28
 
 ### Changed

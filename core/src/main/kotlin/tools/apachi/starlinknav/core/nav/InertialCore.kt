@@ -741,6 +741,8 @@ internal class InertialCore(
         if (!c.network || !ekf.ok) return
         if (!e.isFinite() || !n.isFinite() || !acc68.isFinite() || acc68 <= 0 || acc68 > c.netMaxAcc) return
         if (tNow - lastAutoRx <= c.drAfter || tFix <= lastAutoRx) return
+        // the dish answers but gives no position (a cut-off): the phone is on the moving dish's Wi-Fi, see aliveNoNetwork
+        if (c.so.aliveNoNetwork && tNow - lastStatusT <= c.so.aliveStatusS) return
         if (tFix < ekf.buf.first().t) return
         // σ per axis from the 68 % radius, floored: on drive 2 network fixes claiming 20-130 m were 40-180 m off.
         val sig = max(acc68 / 1.51, c.netSigMin)
@@ -1439,7 +1441,10 @@ internal class InertialCore(
         if (floor > 0.0) accuracy = max(accuracy, hypot(floor, acc68))
         val dr = state == InertialState.DEAD_RECKONING || state == InertialState.NETWORK_AIDED
         // push stop on what would be told (the prototype's acc68, or more with the port-side rules)
-        if (dr && (accuracy > c.maxAccPush || cr68 > c.maxCrossPush)) {
+        // while the dish still answers status (a cut-off) the dish heading holds the track: only the told accuracy ends it
+        val alive = c.so.aliveDrAccM > 0.0 && t - lastStatusT <= c.so.aliveStatusS
+        val stop = if (alive) accuracy > c.so.aliveDrAccM else accuracy > c.maxAccPush || cr68 > c.maxCrossPush
+        if (dr && stop) {
             if (!pushStopped) {
                 pushStopped = true
                 log(t, "push_stop", "acc_m=%.0f cross_m=%.0f".format(Locale.ROOT, accuracy, cr68))

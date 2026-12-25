@@ -332,7 +332,10 @@ data class InertialConfig(
             reverseHold = false, network = false, rebaseM = Double.POSITIVE_INFINITY,
             holdSig = false, returnRule = false, leakGuard = false,
             mntLongChordS = 6.0, mntSeDeg = null, mntSkipReversing = false, gateHoldNeedsMount = false, mountFlip = false,
-            so = StarlinkOnlyConfig(soEnabled = false, slotAware = false, stallDetector = false, diagFallback = false),
+            so = StarlinkOnlyConfig(
+                soEnabled = false, slotAware = false, stallDetector = false, diagFallback = false,
+                aliveDrAccM = 0.0, aliveNoNetwork = false,
+            ),
             turn = MountTurnConfig(mountTurn = false, holdHardCeilS = 0.0),
         )
 
@@ -458,6 +461,23 @@ data class StarlinkOnlyConfig(
      * regime stays), s: the poller drops to one call per 3 s while the dish is unreachable, so 5 s would flap.
      */
     val soStatusStaleS: Double = 10.0,
+    /**
+     * Dead reckoning while the dish still answers status but gives no position (a speed cut-off refuses every source
+     * for 15-300 s; the status keeps the dish heading coming): pushed until the told accuracy passes this, m, instead
+     * of [InertialConfig.maxAccPush] / [InertialConfig.maxCrossPush], which end it after ~40 s. 0 = off. On a drive
+     * with 19 such gaps of 30-300 s at ~70 km/h (2026-12-21) the position at the dish's return was 20-468 m off
+     * (median 150 m, ~8 % of the distance driven) and the told accuracy covered it every time.
+     */
+    val aliveDrAccM: Double = 5000.0,
+    /** The dish "still answers" while its last status is at most this old, s (the poller asks every second). */
+    val aliveStatusS: Double = 5.0,
+    /**
+     * No network fixes into the filter while the dish still answers: the phone's Wi-Fi is then the moving dish and
+     * Android's network position is where that access point was seen before (0.3-3.5 km off on the same drive, told
+     * 85-150 m; one accepted fix left the dead reckoning 3 km off where it was 300 m off without, and the served
+     * speed at 42 m/s for 20 s).
+     */
+    val aliveNoNetwork: Boolean = true,
     /**
      * σ of the dish speed measurement while Starlink-only, m/s, instead of [rSpeed]: its error was −5.1..+5.6 m/s
      * (p5..p95, σ ≈ 3.3) against the reference, following the true acceleration with gain 0.3 over 3-8 s. The speed
